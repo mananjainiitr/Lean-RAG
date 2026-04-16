@@ -7,9 +7,14 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import time
 from openai import OpenAI
+import os
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
 
 from tools.logger_factory import setup_logger
-from triple import Triple
+from .triple import Triple
 
 logger = setup_logger("llm_processor")
 
@@ -64,7 +69,17 @@ class LLM_Processor:
         self.max_error = args["max_error"]
         self.ports = [8001  for i in range(args["gpu_nums"])]  # 端口池
         self.gpus = [i for i in range(args["gpu_nums"])]  # GPU编号
-        if args["use_ollama"]:
+        if args.get("use_gemini", False):
+            load_dotenv()
+            api_key_env = args.get("gemini_api_key_env", "GEMINI_API_KEY")
+            api_key = os.getenv(api_key_env) or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+            if not api_key:
+                raise RuntimeError(
+                    f"Missing Gemini API key. Set {api_key_env} (or GEMINI_API_KEY/GOOGLE_API_KEY) in environment or .env"
+                )
+            self._gemini_client = genai.Client(api_key=api_key)
+            self.generate_text = self.gemini_generate_text
+        elif args["use_ollama"]:
             self.manager = InstanceManager(self.ports, self.gpus, self.base_url)
             self.generate_text = self.manager.generate_text
         elif args["use_vllm"]:
@@ -144,6 +159,24 @@ class LLM_Processor:
 
             return completion.model_dump()["choices"][0]["message"]["content"]
             
+        except Exception as e:
+            logger.info(f"Error: {e}")
+            return None
+
+    def gemini_generate_text(self, prompt, model, max_tokens=4096, output_json=False, temperature=0.0):
+        response_mime_type = "application/json" if output_json else None
+        config = types.GenerateContentConfig(
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+            response_mime_type=response_mime_type,
+        )
+        try:
+            resp = self._gemini_client.models.generate_content(
+                model=model or self.model,
+                contents=str(prompt),
+                config=config,
+            )
+            return (resp.text or "").strip()
         except Exception as e:
             logger.info(f"Error: {e}")
             return None

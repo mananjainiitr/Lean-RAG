@@ -5,13 +5,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import multiprocessing
 from tqdm import tqdm
 import re
-from openai import OpenAI
-import httpx
+import os
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
 
 
 from tools.logger_factory import setup_logger
 from tools import io_file 
-import prompt_kg_judge
+from . import prompt_kg_judge
 
 logger = setup_logger("kg_score")
 
@@ -20,26 +23,26 @@ logger = setup_logger("kg_score")
 class llm_client():
     def __init__(self, args):
         self.model = args["llm_model"]
-        self.base_url = args["llm_url"]
-        self.api_key = args["llm_api_key"]
-        self.client = OpenAI(base_url=self.base_url, api_key=self.api_key, http_client=httpx.Client(verify=False))
+        load_dotenv()
+        api_key_env = args.get("gemini_api_key_env", "GEMINI_API_KEY")
+        api_key = os.getenv(api_key_env) or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                f"Missing Gemini API key. Set {api_key_env} (or GEMINI_API_KEY/GOOGLE_API_KEY) in environment or .env"
+            )
+        self.client = genai.Client(api_key=api_key)
+
     def call(self, user_prompt: str, system_prompt: str = "") -> str:
-
-        completion = self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt if system_prompt else "You are a helpful assistant."
-                },
-                {
-                    "role": "user",
-                    "content": user_prompt
-                }
-            ]
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt if system_prompt else "You are a helpful assistant.",
+            temperature=0.0,
         )
-
-        self.response = completion.choices[0].message.content
+        resp = self.client.models.generate_content(
+            model=self.model,
+            contents=str(user_prompt),
+            config=config,
+        )
+        self.response = (resp.text or "")
 
 class TripleScorer:
     def __init__(self, triple_path:str, triple_soure_path:str , output_path:str = None):
@@ -54,7 +57,7 @@ class TripleScorer:
 
         self.prompt = prompt_kg_judge.score_triple_prompt
         
-        llm_client_args = {"llm_model":"Qwen2.5-72B", "llm_url":"http://0.0.0.0:8001/v1", "llm_api_key":"EMPTY"}
+        llm_client_args = {"llm_model":"gemini-2.5-flash-lite", "gemini_api_key_env":"GEMINI_API_KEY"}
         self.client = llm_client(llm_client_args)
 
         self.output_path = output_path if output_path else triple_path.replace(".jsonl", ".scores.jsonl")

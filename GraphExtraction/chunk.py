@@ -1,10 +1,14 @@
 import os
 import json
-from _utils import split_string_by_multi_markers,_handle_single_entity_extraction,\
-    _handle_single_relationship_extraction,clean_str,pack_user_ass_to_openai_messages
+from ._utils import (
+    split_string_by_multi_markers,
+    _handle_single_entity_extraction,
+    _handle_single_relationship_extraction,
+    clean_str,
+    pack_user_ass_to_openai_messages,
+)
 import sys
-sys.path.append("/data/zyz/LeanRAG")
-from tools.utils import InstanceManager,write_jsonl
+from tools.utils import InstanceManager, write_jsonl
 from collections import Counter, defaultdict
 from prompt import PROMPTS
 import asyncio
@@ -221,15 +225,10 @@ async def triple_extraction(chunks,use_llm_func,output_dir):
 if __name__ == "__main__":
     MODEL = "qwen3_14b"
     num=4
-    instanceManager=InstanceManager(
-        url="http://xxx",
-        ports=[8001 for i in range(num)],
-        gpus=[i for i in range(num)],
-        generate_model=MODEL,
-        startup_delay=30
-    )
-    use_llm=instanceManager.generate_text_asy
-    chunk_file="/data/zyz/LeanRAG/datasets/mix/mix_chunk.json"
+    from tools.utils import GeminiManager
+    gemini = GeminiManager(model="gemini-2.5-flash-lite")
+    use_llm=gemini.generate_text_asy
+    chunk_file="datasets/mix/mix_chunk.json"
     chunks=get_chunk(chunk_file)
     output_dir="ttt"
     loop = asyncio.get_event_loop()

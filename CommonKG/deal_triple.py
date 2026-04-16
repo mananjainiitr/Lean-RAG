@@ -101,16 +101,9 @@ def process_triple(file_path,output_path):
     write_jsonl(res_entity,f"{output_path}/entity.jsonl")
         
 if __name__=="__main__":
-    MODEL = "qwen3_32b"
-    num=4
-    instanceManager=InstanceManager(
-        url="http://10.140.37.22",
-        ports=[8001 for i in range(num)],
-        gpus=[i for i in range(num)],
-        generate_model=MODEL,
-        startup_delay=30
-    )
-    use_llm=instanceManager.generate_text
-    file_path="/data/zyz/LeanRAG/ckg_data/mix_chunk"
-    output_path="/data/zyz/LeanRAG/ckg_data/mix_chunk"
+    from tools.utils import GeminiManager
+    gemini = GeminiManager(model="gemini-2.5-flash-lite")
+    use_llm=gemini.generate_text
+    file_path="ckg_data/mix_chunk"
+    output_path="ckg_data/mix_chunk"
     process_triple(file_path,output_path)

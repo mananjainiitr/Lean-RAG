@@ -3,6 +3,7 @@ import re
 import subprocess
 import threading
 import time
+import asyncio
 import jieba
 import os
 import numpy as np
@@ -10,7 +11,26 @@ from openai import OpenAI
 import requests
 import tiktoken
 import yaml
-tokenizer = tiktoken.get_encoding("cl100k_base")
+from typing import Any, Optional
+
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+
+class _FallbackTokenizer:
+    def encode(self, text: str):
+        # Rough token approximation when tiktoken can't download encodings.
+        return str(text).split()
+
+    def decode(self, tokens):
+        return " ".join([str(t) for t in tokens])
+
+
+try:
+    tokenizer = tiktoken.get_encoding("cl100k_base")
+except Exception:
+    tokenizer = _FallbackTokenizer()
 TOTAL_TOKEN_COST = 0
 TOTAL_API_CALL_COST = 0
 def truncate_text(text, max_tokens=4096):
@@ -265,4 +285,159 @@ class InstanceManager:
         
         
         return response_message
+
+def _gemini_role_from_openai_role(role: str) -> str:
+    # Gemini contents roles are typically 'user' and 'model'
+    if role == "assistant":
+        return "model"
+    if role == "system":
+        # system handled separately via system_instruction
+        return "user"
+    return "user"
+
+
+def _gemini_contents_from_history(history_messages: list[dict[str, Any]]) -> list[types.Content]:
+    contents: list[types.Content] = []
+    for msg in history_messages:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        if content is None:
+            content = ""
+        # Skip system messages here; caller maps to system_instruction
+        if role == "system":
+            continue
+        contents.append(
+            types.Content(
+                role=_gemini_role_from_openai_role(role),
+                parts=[types.Part.from_text(text=str(content))],
+            )
+        )
+    return contents
+
+
+class GeminiManager:
+    """
+    Drop-in replacement for InstanceManager's generate_text / generate_text_asy.
+    Uses Google Gen AI SDK (Gemini Developer API) and returns plain text.
+    """
+
+    def __init__(
+        self,
+        model: str = "gemini-2.5-flash-lite",
+        api_key_env: str = "GEMINI_API_KEY",
+        max_retries: int = 5,
+        initial_retry_delay_s: float = 1.0,
+    ):
+        load_dotenv()
+        api_key = os.getenv(api_key_env) or os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                f"Missing Gemini API key. Set {api_key_env} (or GEMINI_API_KEY/GOOGLE_API_KEY) in environment or .env"
+            )
+        self.model = model
+        self.client = genai.Client(api_key=api_key)
+        self.max_retries = max_retries
+        self.initial_retry_delay_s = initial_retry_delay_s
+        self.TOTAL_TOKEN_COST = 0
+        self.TOTAL_API_CALL_COST = 0
+
+    def reset_token_cost(self):
+        self.TOTAL_TOKEN_COST = 0
+        self.TOTAL_API_CALL_COST = 0
+
+    def get_tokens_cosumption(self):
+        return self.TOTAL_TOKEN_COST, self.TOTAL_API_CALL_COST
+
+    def _update_usage(self, response: Any):
+        usage = getattr(response, "usage_metadata", None)
+        if not usage:
+            return
+        # usage_metadata fields vary by API surface; handle common ones
+        prompt_tokens = getattr(usage, "prompt_token_count", None)
+        if prompt_tokens is None:
+            prompt_tokens = getattr(usage, "promptTokenCount", None)
+        if isinstance(prompt_tokens, int):
+            self.TOTAL_TOKEN_COST += prompt_tokens
+
+    def generate_text(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        history_messages: Optional[list[dict[str, Any]]] = None,
+        **kwargs,
+    ) -> str:
+        history_messages = history_messages or []
+
+        response_mime_type: Optional[str] = None
+        response_format = kwargs.get("response_format")
+        if isinstance(response_format, dict) and response_format.get("type") == "json_object":
+            response_mime_type = "application/json"
+
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt if system_prompt else None,
+            temperature=kwargs.get("temperature", 0.0),
+            max_output_tokens=kwargs.get("max_tokens", kwargs.get("max_output_tokens", 4096)),
+            response_mime_type=response_mime_type,
+        )
+
+        contents = _gemini_contents_from_history(history_messages)
+        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=str(prompt))]))
+
+        self.TOTAL_API_CALL_COST += 1
+        delay = self.initial_retry_delay_s
+        last_err: Optional[Exception] = None
+        for attempt in range(self.max_retries):
+            try:
+                resp = self.client.models.generate_content(model=self.model, contents=contents, config=config)
+                self._update_usage(resp)
+                return (resp.text or "").strip()
+            except Exception as e:
+                last_err = e
+                if attempt < self.max_retries - 1:
+                    time.sleep(delay)
+                    delay = min(delay * 2, 30)
+                    continue
+                raise
+        raise last_err  # pragma: no cover
+
+    async def generate_text_asy(
+        self,
+        prompt: str,
+        system_prompt: Optional[str] = None,
+        history_messages: Optional[list[dict[str, Any]]] = None,
+        **kwargs,
+    ) -> str:
+        history_messages = history_messages or []
+
+        response_mime_type: Optional[str] = None
+        response_format = kwargs.get("response_format")
+        if isinstance(response_format, dict) and response_format.get("type") == "json_object":
+            response_mime_type = "application/json"
+
+        config = types.GenerateContentConfig(
+            system_instruction=system_prompt if system_prompt else None,
+            temperature=kwargs.get("temperature", 0.0),
+            max_output_tokens=kwargs.get("max_tokens", kwargs.get("max_output_tokens", 4096)),
+            response_mime_type=response_mime_type,
+        )
+
+        contents = _gemini_contents_from_history(history_messages)
+        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=str(prompt))]))
+
+        self.TOTAL_API_CALL_COST += 1
+        delay = self.initial_retry_delay_s
+        last_err: Optional[Exception] = None
+        for attempt in range(self.max_retries):
+            try:
+                resp = await self.client.aio.models.generate_content(model=self.model, contents=contents, config=config)
+                self._update_usage(resp)
+                return (resp.text or "").strip()
+            except Exception as e:
+                last_err = e
+                if attempt < self.max_retries - 1:
+                    await asyncio.sleep(delay)
+                    delay = min(delay * 2, 30)
+                    continue
+                raise
+        raise last_err  # pragma: no cover
 

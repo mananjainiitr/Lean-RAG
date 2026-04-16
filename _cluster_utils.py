@@ -25,6 +25,14 @@ logging.basicConfig(format="%(asctime)s - %(message)s", level=logging.INFO)
 logger= logging.getLogger("cluster")
 ENCODER = None
 
+
+class _FallbackTokenizer:
+    def encode(self, text: str):
+        return str(text).split()
+
+    def decode(self, tokens):
+        return " ".join([str(t) for t in tokens])
+
 def check_test(entities):
     e_l=[]
     max_len=len(entities)
@@ -158,7 +166,10 @@ def convert_response_to_json(response: str) -> dict:
 def encode_string_by_tiktoken(content: str, model_name: str = "gpt-4o"):
     global ENCODER
     if ENCODER is None:
-        ENCODER = tiktoken.encoding_for_model(model_name)
+        try:
+            ENCODER = tiktoken.encoding_for_model(model_name)
+        except Exception:
+            ENCODER = _FallbackTokenizer()
     tokens = ENCODER.encode(content)
     return tokens
 
@@ -404,7 +415,7 @@ def _pack_single_community_describe(
 def process_cluster( 
     use_llm_func, embeddings_func, \
     clusters,label,nodes,community_report_prompt,\
-        relations,generate_relations,layer,temp_clusters_nodes
+        relations,generate_relations,layer,temp_clusters_nodes, llm_kwargs=None
 ):
     indices = [i for i, cluster in enumerate(clusters) if label in cluster]
                 # Add the corresponding nodes to the node_clusters list
@@ -424,7 +435,9 @@ def process_cluster(
         **get_direct_relations(name_set,name_set,generate_relations)}
     describe=_pack_single_community_describe(cluster_nodes,cluster_intern_relation)
     hint_prompt=community_report_prompt.format(input_text=describe)
-    response = use_llm_func(hint_prompt)
+    if llm_kwargs is None:
+        llm_kwargs = {}
+    response = use_llm_func(hint_prompt, **llm_kwargs)
     data = convert_response_to_json(response)
     data['level'] = layer
     data['children'] = [n['entity_name'] for n in cluster_nodes]
@@ -504,7 +517,7 @@ class Hierarchical_Clustering(ClusteringAlgorithm):
         entities: dict,
         relations:dict,
         max_length_in_cluster: int = 60000,
-        tokenizer=tiktoken.get_encoding("cl100k_base"),
+        tokenizer=None,
         reduction_dimension: int = 2,
         cluster_threshold: float = 0.1,
         verbose: bool = False,
@@ -514,6 +527,11 @@ class Hierarchical_Clustering(ClusteringAlgorithm):
         max_workers: int =8,
         cluster_size: int=20,
     ) -> List[dict]:
+        if tokenizer is None:
+            try:
+                tokenizer = tiktoken.get_encoding("cl100k_base")
+            except Exception:
+                tokenizer = _FallbackTokenizer()
         use_llm_func: callable = global_config["use_llm_func"]
         embeddings_func: callable = global_config["embeddings_func"]
         # Get the embeddings from the nodes
@@ -526,6 +544,7 @@ class Hierarchical_Clustering(ClusteringAlgorithm):
         all_nodes.append(nodes)
         community_report_prompt = PROMPTS["aggregate_entities"]
         cluster_cluster_relation_prompt = PROMPTS["cluster_cluster_relation"]
+        llm_kwargs = global_config.get("special_community_report_llm_kwargs", {}) or {}
         max_depth=round(math.log(len(nodes),cluster_size))+1
         for layer in range(max_depth):
             logging.info(f"############ Layer[{layer}] Clustering ############")
@@ -561,7 +580,7 @@ class Hierarchical_Clustering(ClusteringAlgorithm):
                     executor.submit(
                         process_cluster, 
                         use_llm_func, embeddings_func, clusters, label, nodes,
-                        community_report_prompt, relations, generate_relations, layer,temp_clusters_nodes
+                        community_report_prompt, relations, generate_relations, layer,temp_clusters_nodes, llm_kwargs
                     )
                     for label in unique_clusters
                 ]

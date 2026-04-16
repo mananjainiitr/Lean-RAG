@@ -13,6 +13,12 @@ deepseek:
   api_key: "ollama"
   base_url: "http://localhost:8001/v1"
 
+gemini:
+  model: "gemini-2.5-flash-lite"
+  api_key_env: "GEMINI_API_KEY"
+  # Some environments/endpoints don't support text-embedding-004; gemini-embedding-001 is widely supported.
+  embedding_model: "gemini-embedding-001"
+
 # Model Parameters
 model_params:
   openai_embedding_dim: 1536

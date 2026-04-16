@@ -1,0 +1,97 @@
+Unilever Supply Chain & Sustainability Brief (Dummy Document)
+Version: 1.0
+Date: 2026-04-16
+
+Page 1/10 — Executive Summary
+This dummy report describes a fictional but realistic end-to-end supply chain for household products. The scope includes demand planning, manufacturing, logistics, warehousing, retail execution, sustainability initiatives, and risk management. The report is written to provide enough structure and repeated entities for LeanRAG to extract entities, relationships, and higher-level clusters.
+
+Key topics:
+- Demand forecasting (weekly and monthly)
+- Inventory policy (service levels, safety stock)
+- Manufacturing capacity planning
+- Logistics operations (cross-docking, line-haul, last-mile)
+- Retail pilots (promotion lift, price elasticity)
+- Sustainability (packaging redesign, carbon emissions reduction)
+- Supplier collaboration and quality compliance
+
+Organizations and locations referenced in this document include Unilever, Mumbai, Rotterdam, London, and several internal teams (Procurement, Supply Planning, Quality, and Sustainability).
+
+Page 2/10 — Demand Planning & Forecast Governance
+The demand planning process is run on a weekly cadence with a monthly consensus cycle. Forecasts are generated using time-series baselines and are adjusted by planners for promotions, new product launches, and trade events. The London commercial team provides promotional calendars and price changes two weeks before the final weekly lock.
+
+Forecast accuracy is measured using WAPE and bias at SKU-by-region level. The process includes an exception workflow: items exceeding threshold bias are escalated to the Demand Review meeting. The Demand Review meeting includes Supply Planning, Procurement, and the Retail Analytics group.
+
+Assumptions:
+- POS (point-of-sale) data is available weekly for the London retail pilot.
+- Demand spikes from promotions are modeled as uplift with decay.
+- New product launches have an adoption ramp over 6–8 weeks.
+
+Page 3/10 — Inventory Policy & Service Levels
+Inventory targets are set based on desired service levels by channel. The warehouse network uses a mix of central and regional buffers. Safety stock is calculated based on demand variability and lead time variability. For high-variability SKUs, the policy recommends dual sourcing and higher safety stock during the peak season.
+
+The Rotterdam hub uses cross-docking for fast-moving items to reduce dwell time. Cross-docking avoids long storage periods and aims to improve lead time consistency. The Mumbai plant maintains finished goods staging to support quick replenishment to the regional distribution centers.
+
+Key KPIs:
+- Fill rate (retail and e-commerce)
+- Stockout rate
+- Days of inventory on hand (DOH)
+- Backorder time
+
+Page 4/10 — Manufacturing & Capacity Planning
+The Mumbai plant produces household detergents and personal care items. Capacity planning is performed monthly with weekly updates. In 2026, the Mumbai plant implemented a shift pattern change and added a packaging line to improve throughput. The capacity increase reduced changeover pressure and improved schedule stability.
+
+Quality compliance is managed by the Quality team. The Quality team performs inbound inspection for key raw materials and conducts batch release checks. A compliance checklist is used for regulated categories (e.g., cosmetics). Quality incidents are tracked in a corrective action system with supplier involvement when root cause is external.
+
+Page 5/10 — Logistics Operations & Lead Time Reduction
+The logistics network includes line-haul moves from factories to hubs and then to regional warehouses. The Rotterdam hub is treated as a strategic consolidation point for certain product families. In 2026, the Rotterdam hub optimized cross-docking operations and improved dock scheduling to reduce staging time. This resulted in shorter end-to-end lead time and reduced variability.
+
+Transport planning uses lane diversification and alternative carriers for risk mitigation. The transport team monitors on-time-in-full (OTIF) and uses exception management for late shipments. For last-mile delivery, the plan includes time-window optimization and load consolidation.
+
+Page 6/10 — Retail Execution & Analytics (London Pilot)
+The London retail pilot tested promotion mechanics and pricing elasticity. The pilot used weekly POS data to estimate demand uplift by category and store cluster. The Retail Analytics team produced a weekly dashboard showing baseline, uplift, and post-promotion dip.
+
+Findings from the pilot:
+- Promotion lift depends on store segment and display compliance.
+- Pricing elasticity varies by category; detergents were more elastic than some personal care items.
+- Data latency impacts the ability to course-correct in-week.
+
+Actions:
+- Improve data ingestion pipeline for POS feeds.
+- Increase compliance checks for promotional displays.
+
+Page 7/10 — Sustainability Program: Packaging & Carbon
+The Sustainability team defined a packaging redesign initiative to reduce carbon emissions and improve recyclability. Procurement worked with suppliers to identify alternative materials and reduce packaging weight without impacting product integrity. Supplier collaboration included test runs, quality validation, and cost analysis.
+
+Carbon emissions were estimated using a simplified model:
+- Packaging material footprint (kg CO2e per kg material)
+- Transport emissions by lane and mode
+- Manufacturing energy assumptions
+
+The program emphasizes shared accountability: Sustainability provides targets, Procurement manages supplier engagement, and Quality ensures compliance with safety and performance.
+
+Page 8/10 — Supplier Collaboration & Risk Management
+Suppliers are classified by criticality and risk. High-risk suppliers require dual sourcing plans and quarterly audits. Procurement owns supplier scorecards with quality, delivery reliability, and sustainability metrics. Quality and Procurement jointly manage corrective action for repeated issues.
+
+Key risks:
+- Supplier delays and material shortages
+- Late shipments causing retail stockouts
+- Regulatory non-compliance for sensitive categories
+
+Mitigations:
+- Dual sourcing for critical materials
+- Safety stock buffers for seasonal peaks
+- Lane diversification and carrier redundancy
+
+Page 9/10 — Incident Response & Compliance Controls
+Compliance controls include documentation reviews, traceability checks, and audit-ready records. When an incident occurs, the process requires containment, root cause analysis, and corrective actions. A cross-functional team (Quality, Procurement, Supply Planning) meets to assess severity and define remediation steps.
+
+The report recommends:
+- Reducing manual handoffs in compliance workflows
+- Improving traceability of packaging material batches
+- Capturing transport exceptions to understand systemic delays
+
+Page 10/10 — Summary & Next Steps
+This dummy document describes improvements in lead time via cross-docking optimization at the Rotterdam hub and improved capacity at the Mumbai plant. It also describes emissions reductions via supplier-led packaging changes. The next steps focus on better data flows (POS and transport events), stronger supplier governance, and continuous improvement in inventory policy.
+
+End of document.
+

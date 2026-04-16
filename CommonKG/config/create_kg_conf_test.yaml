@@ -1,20 +1,26 @@
 ## LLM参数
 llm_conf:
   ## LLM url
-  llm_url: "http://10.140.37.22"
+  llm_url: ""
 
   ## LLM key
-  llm_api_key: "EMPTY"
+  llm_api_key: ""
 
   ## LLM模型
   # llm_model: "Qwen2.5-7B" # ollama模型: "qwen2.5:72b"
-  llm_model: "qwen3_32b" 
+  llm_model: "gemini-2.5-flash-lite"
 
   ## 是否使用ollama本地部署模型
   use_ollama: False
 
   ## 是否使用vllm本地部署模型
-  use_vllm: True
+  use_vllm: False
+
+  ## 是否使用Gemini API
+  use_gemini: True
+
+  ## Gemini API key env var name
+  gemini_api_key_env: "GEMINI_API_KEY"
 
   ## 在线调用LLM最大尝试次数
   max_error: 3

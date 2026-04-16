@@ -1,9 +1,7 @@
 import json
 import time
-import sys
-sys.path.append("/data/zyz/LeanRAG")
 from tqdm import tqdm
-from corpus import Corpus
+from .corpus import Corpus
 import os
 import yaml
 from pathlib import Path
@@ -12,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import shutil
 from tools.logger_factory import setup_logger
 from tools.utils import read_jsonl, write_jsonl, create_if_not_exist
-from llm_infer import LLM_Processor
-from triple import Triple
+from .llm_infer import LLM_Processor
+from .triple import Triple
 
 logger = setup_logger("create_KG")
 

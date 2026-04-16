@@ -11,7 +11,7 @@ from tqdm import tqdm
 import yaml
 from openai import AsyncOpenAI, OpenAI
 from _cluster_utils import Hierarchical_Clustering
-from tools.utils import write_jsonl,InstanceManager
+from tools.utils import write_jsonl, InstanceManager, GeminiManager
 from database_utils import build_vector_search,create_db_table_mysql,insert_data_to_mysql
 import requests
 import multiprocessing
@@ -26,6 +26,54 @@ EMBEDDING_MODEL = config['glm']['model']
 EMBEDDING_URL = config['glm']['base_url']
 TOTAL_TOKEN_COST = 0
 TOTAL_API_CALL_COST = 0
+
+
+def _local_hash_embed(texts: list[str], dim: int = 1024) -> np.ndarray:
+    import re
+
+    vecs = np.zeros((len(texts), dim), dtype=np.float32)
+    for i, t in enumerate(texts):
+        tokens = re.findall(r"[A-Za-z0-9]+", str(t).lower())
+        if not tokens:
+            continue
+        for tok in tokens:
+            h = hash(tok)
+            j = h % dim
+            s = 1.0 if (h & 1) == 0 else -1.0
+            vecs[i, j] += s
+        n = float(np.linalg.norm(vecs[i]))
+        if n > 0:
+            vecs[i] /= n
+    return vecs
+
+
+def _gemini_embed_texts(texts, model: str = "gemini-embedding-001") -> np.ndarray:
+    from tools.utils import GeminiManager
+    from google.genai import types
+
+    # Gemini embed_content supports a list of strings.
+    if isinstance(texts, str):
+        contents = [texts]
+    else:
+        contents = list(texts)
+    gm = GeminiManager(model=model, api_key_env=config["gemini"]["api_key_env"])
+    # GeminiManager is for generation; for embeddings use the underlying client
+    try:
+        resp = gm.client.models.embed_content(
+            model=model,
+            contents=contents,
+            config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT", output_dimensionality=1024),
+        )
+    except Exception:
+        # Fallback for environments where certain embedding models aren't available.
+        resp = gm.client.models.embed_content(
+            model="gemini-embedding-001",
+            contents=contents,
+            config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT", output_dimensionality=1024),
+        )
+    # SDK returns embeddings in resp.embeddings[*].values
+    embs = [np.array(e.values, dtype=np.float32) for e in resp.embeddings]
+    return np.vstack(embs)
 
 def get_common_rag_res(WORKING_DIR):
     entity_path=f"{WORKING_DIR}/entity.jsonl"
@@ -60,11 +108,21 @@ def get_common_rag_res(WORKING_DIR):
         for xline in f:
             
             line=json.loads(xline)
-            src_tgt=str(line['src_tgt'])
-            tgt_src=str(line['tgt_src'])
-            description=line['description']
-            weight=1
-            source_id=line['source_id']
+            # Accept multiple relation formats:
+            # - {"src_tgt": ..., "tgt_src": ...}
+            # - {"src_id": ..., "tgt_id": ...}
+            # - [ {...}, {...} ] (GraphExtraction may emit lists per edge)
+            if isinstance(line, list) and len(line) > 0:
+                line = line[0]
+            if not isinstance(line, dict):
+                continue
+            src_tgt=str(line.get('src_tgt') or line.get('src_id') or "")
+            tgt_src=str(line.get('tgt_src') or line.get('tgt_id') or "")
+            if not src_tgt or not tgt_src:
+                continue
+            description=line.get('description', "")
+            weight=line.get('weight', 1) or 1
+            source_id=line.get('source_id', "")
             r_dic[(src_tgt,tgt_src)]={
                 'src_tgt':str(src_tgt),
                 'tgt_src':str(tgt_src),
@@ -82,7 +140,17 @@ def get_common_rag_res(WORKING_DIR):
     return e_dic,r_dic
 
 
-def embedding(texts: list[str]) -> np.ndarray: #vllm serve
+def embedding(texts) -> np.ndarray: #vllm serve
+    # Accept either a single string or list[str] (some callers pass str)
+    if os.getenv("LEANRAG_GEMINI_EMBEDDINGS", "").strip() == "1":
+        embs = _gemini_embed_texts(texts, model=config["gemini"].get("embedding_model", "text-embedding-004"))
+        if isinstance(texts, str):
+            return embs[0]
+        return embs
+    if os.getenv("LEANRAG_LOCAL", "").strip() == "1":
+        if isinstance(texts, str):
+            return _local_hash_embed([texts], dim=1024)[0]
+        return _local_hash_embed(list(texts), dim=1024)
     model_name = EMBEDDING_MODEL
     client = OpenAI(
         api_key=EMBEDDING_MODEL,
@@ -96,21 +164,39 @@ def embedding(texts: list[str]) -> np.ndarray: #vllm serve
     return np.array(final_embedding)
 def embedding_init(entities:list[dict])-> list[dict]: 
     texts=[truncate_text(i['description']) for i in entities]
+    if os.getenv("LEANRAG_GEMINI_EMBEDDINGS", "").strip() == "1":
+        embs = globals()["embedding"](texts)
+        for i, entity in enumerate(entities):
+            entity["vector"] = np.array(embs[i])
+        return entities
+    if os.getenv("LEANRAG_LOCAL", "").strip() == "1":
+        embs = _local_hash_embed(texts, dim=1024)
+        for i, entity in enumerate(entities):
+            entity["vector"] = np.array(embs[i])
+        return entities
     model_name = EMBEDDING_MODEL
     client = OpenAI(
         api_key=EMBEDDING_MODEL,
         base_url=EMBEDDING_URL
     ) 
-    embedding = client.embeddings.create(
+    embedding_resp = client.embeddings.create(
         input=texts,
         model=model_name,
     )
-    final_embedding = [d.embedding for d in embedding.data]
+    final_embedding = [d.embedding for d in embedding_resp.data]
     for i, entity in enumerate(entities):
         entity['vector'] = np.array(final_embedding[i])
     return entities
-tokenizer = tiktoken.get_encoding("cl100k_base")
+try:
+    tokenizer = tiktoken.get_encoding("cl100k_base")
+except Exception:
+    tokenizer = None
 def truncate_text(text, max_tokens=4096):
+    if tokenizer is None:
+        tokens = str(text).split()
+        if len(tokens) > max_tokens:
+            tokens = tokens[:max_tokens]
+        return " ".join(tokens)
     tokens = tokenizer.encode(text)
     if len(tokens) > max_tokens:
         tokens = tokens[:max_tokens]
@@ -127,11 +213,17 @@ def embedding_data(entity_results):
         for i in range(num_embeddings_batches)
     ]
 
-    with ProcessPoolExecutor(max_workers=8) as executor:
-        futures = [executor.submit(embedding_init, batch) for batch in batches]
-        for future in tqdm(as_completed(futures), total=len(futures)):
-            result = future.result()
-            entity_with_embeddings.extend(result)
+    # Multiprocessing can be fragile on macOS / restricted environments.
+    # In local/offline mode (and Gemini-embeddings mode) we run embeddings in-process for reliability.
+    if os.getenv("LEANRAG_LOCAL", "").strip() == "1" or os.getenv("LEANRAG_GEMINI_EMBEDDINGS", "").strip() == "1":
+        for batch in batches:
+            entity_with_embeddings.extend(embedding_init(batch))
+    else:
+        with ProcessPoolExecutor(max_workers=8) as executor:
+            futures = [executor.submit(embedding_init, batch) for batch in batches]
+            for future in tqdm(as_completed(futures), total=len(futures)):
+                result = future.result()
+                entity_with_embeddings.extend(result)
 
     for i in entity_with_embeddings:
         entiy_name=i['entity_name']
@@ -172,6 +264,9 @@ def hierarchical_clustering(global_config):
 ]
     write_jsonl(save_relation, f"{global_config['working_dir']}/generate_relations.json")
     write_jsonl(save_community, f"{global_config['working_dir']}/community.json")
+    # MySQL is optional for local/offline testing; retrieval can work from files + vector index.
+    if os.getenv("LEANRAG_SKIP_MYSQL", "").strip() == "1" or os.getenv("LEANRAG_LOCAL", "").strip() == "1":
+        return
     create_db_table_mysql(global_config['working_dir'])
     insert_data_to_mysql(global_config['working_dir'])
     
@@ -187,17 +282,11 @@ if __name__=="__main__":
 
     WORKING_DIR = args.path
     num=args.num
-    instanceManager=InstanceManager(
-        url="http://xxxx",
-        ports=[8001 for i in range(num)],
-        gpus=[i for i in range(num)],
-        generate_model="qwen3_32b",
-        startup_delay=30
-    )
+    gemini = GeminiManager(model="gemini-2.5-flash-lite")
     global_config={}
     global_config['max_workers']=num*4
     global_config['working_dir']=WORKING_DIR
-    global_config['use_llm_func']=instanceManager.generate_text
+    global_config['use_llm_func']=gemini.generate_text
     global_config['embeddings_func']=embedding
     global_config["special_community_report_llm_kwargs"]=field(
         default_factory=lambda: {"response_format": {"type": "json_object"}}

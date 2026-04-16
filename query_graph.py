@@ -10,7 +10,7 @@ import pymysql
 import tiktoken
 from tqdm import tqdm
 import yaml
-from tools.utils import InstanceManager
+from tools.utils import InstanceManager, GeminiManager
 from openai import  OpenAI
 from database_utils import build_vector_search,search_vector_search,find_tree_root,\
     search_nodes_link,search_nodes,search_community,search_chunks,get_text_units,find_path
@@ -28,7 +28,61 @@ EMBEDDING_URL = config['glm']['base_url']
 TOTAL_TOKEN_COST = 0
 TOTAL_API_CALL_COST = 0
 
-def embedding(texts: list[str]) -> np.ndarray:
+
+def _local_hash_embed(texts: list[str], dim: int = 1024) -> np.ndarray:
+    import re
+
+    vecs = np.zeros((len(texts), dim), dtype=np.float32)
+    for i, t in enumerate(texts):
+        tokens = re.findall(r"[A-Za-z0-9]+", str(t).lower())
+        if not tokens:
+            continue
+        for tok in tokens:
+            h = hash(tok)
+            j = h % dim
+            s = 1.0 if (h & 1) == 0 else -1.0
+            vecs[i, j] += s
+        n = float(np.linalg.norm(vecs[i]))
+        if n > 0:
+            vecs[i] /= n
+    return vecs
+
+
+def _gemini_embed_texts(texts, model: str = "gemini-embedding-001") -> np.ndarray:
+    from tools.utils import GeminiManager
+    from google.genai import types
+
+    if isinstance(texts, str):
+        contents = [texts]
+    else:
+        contents = list(texts)
+    gm = GeminiManager(model=model, api_key_env=config["gemini"]["api_key_env"])
+    try:
+        resp = gm.client.models.embed_content(
+            model=model,
+            contents=contents,
+            config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT", output_dimensionality=1024),
+        )
+    except Exception:
+        resp = gm.client.models.embed_content(
+            model="gemini-embedding-001",
+            contents=contents,
+            config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT", output_dimensionality=1024),
+        )
+    embs = [np.array(e.values, dtype=np.float32) for e in resp.embeddings]
+    return np.vstack(embs)
+
+def embedding(texts) -> np.ndarray:
+    # Accept either a single string or list[str]
+    if os.getenv("LEANRAG_GEMINI_EMBEDDINGS", "").strip() == "1":
+        embs = _gemini_embed_texts(texts, model=config["gemini"].get("embedding_model", "text-embedding-004"))
+        if isinstance(texts, str):
+            return embs[0]
+        return embs
+    if os.getenv("LEANRAG_LOCAL", "").strip() == "1":
+        if isinstance(texts, str):
+            return _local_hash_embed([texts], dim=1024)[0]
+        return _local_hash_embed(list(texts), dim=1024)
     model_name = EMBEDDING_MODEL
     client = OpenAI(
         api_key=EMBEDDING_MODEL,
@@ -41,8 +95,16 @@ def embedding(texts: list[str]) -> np.ndarray:
     final_embedding = [d.embedding for d in embedding.data]
     return np.array(final_embedding)
 
-tokenizer = tiktoken.get_encoding("cl100k_base")
+try:
+    tokenizer = tiktoken.get_encoding("cl100k_base")
+except Exception:
+    tokenizer = None
 def truncate_text(text, max_tokens=4096):
+    if tokenizer is None:
+        tokens = str(text).split()
+        if len(tokens) > max_tokens:
+            tokens = tokens[:max_tokens]
+        return " ".join(tokens)
     tokens = tokenizer.encode(text)
     if len(tokens) > max_tokens:
         tokens = tokens[:max_tokens]
@@ -170,16 +232,9 @@ if __name__=="__main__":
     global_config['working_dir']=WORKING_DIR
     global_config['topk']=10
     global_config['level_mode']=1
-    num=4
-    instanceManager=InstanceManager(
-        url="http://xxx",
-        ports=[8001 for i in range(num)],
-        gpus=[i for i in range(num)],
-        generate_model="qwen3_32b",
-        startup_delay=30
-    )
+    gemini = GeminiManager(model="gemini-2.5-flash-lite")
     
-    global_config['use_llm_func']=instanceManager.generate_text
+    global_config['use_llm_func']=gemini.generate_text
     query="What is the maturity date of the credit agreement?"
     topk=10
     ref,response=query_graph(global_config,db,query)
